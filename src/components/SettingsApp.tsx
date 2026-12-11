@@ -463,13 +463,22 @@ export function SettingsApp() {
                 {(
                   [
                     ["media", "Media & GSMTC", "Track info, album art, and playback controls"],
-                    ["juiceWrld", "Juice WRLD API Player", "Stream released, unreleased, and session tracks directly from juicewrldapi.com"],
-                    ["controls", "Volume & Brightness Bar", "Animated PC master volume, mute, screen brightness controls, and live hardware-key HUD"],
+                    ["juiceWrld", "Juice WRLD API Player", "Stream released, unreleased, and session tracks from juicewrldapi.com"],
+                    ["lyrics", "Synced Lyrics", "Live scrolling timestamps for Juice WRLD tracks"],
+                    ["audioVisualizer", "Real WASAPI Audio Spectrum", "Live frequency bars reacting to system audio"],
+                    ["adaptiveGlow", "Adaptive Album Art Glow", "Tint island bloom & progress bar to match cover art"],
+                    ["controls", "Volume, Brightness & Tools", "Animated sliders, mic mute, color picker, and screen snip"],
+                    ["shelf", "Drop Zone Shelf, Clipboard & Notes", "Pin dropped files, 10-item clipboard history, and scratchpad"],
+                    ["downloads", "Live Browser Download Watcher", "Show active browser downloads and open when finished"],
+                    ["bluetooth", "Bluetooth Battery Pill", "Show battery level and connection toast for Bluetooth devices"],
+                    ["privacyDots", "Mic & Camera Privacy Dots", "iPhone-style orange/green dots when mic or webcam is active"],
+                    ["hotkeys", "Global Hotkeys", "Alt+Space (toggle), Alt+Shift+P/N (media), F (focus), C (color)"],
                     ["weather", "Weather", "Current conditions and 6-hour forecast"],
-                    ["system", "System Monitor", "CPU, RAM, network throughput, and battery"],
+                    ["system", "System Monitor", "CPU, RAM, GPU, network throughput, and battery"],
+                    ["gpuTelemetry", "GPU Telemetry", "Live GPU utilization and temperature (NVIDIA & Intel/AMD PDH)"],
                     ["notifications", "Notifications", "Temporary notification previews in the island"],
                     ["calendar", "Calendar & Agenda", "Live countdown and upcoming schedule"],
-                    ["focus", "Focus Timer", "Pomodoro timer and session tracking"],
+                    ["focus", "Focus Timer & Ambient Noise", "Pomodoro timer with built-in rain/brown/vinyl/drone audio"],
                     ["clipboardToast", "Clipboard Activity Toast", "Subtle confirmation when copying to clipboard"],
                   ] as const
                 ).map(([key, label, desc]) => (
@@ -493,6 +502,7 @@ export function SettingsApp() {
                   [
                     ["cpu", "CPU Utilization"],
                     ["ram", "RAM Utilization"],
+                    ["gpu", "GPU Utilization & Temp"],
                     ["network", "Network Up / Down Speed"],
                     ["battery", "Battery & Charging Status"],
                   ] as const

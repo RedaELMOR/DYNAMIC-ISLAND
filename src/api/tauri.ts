@@ -3,10 +3,13 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ActivityBanner,
   AppSettings,
+  BluetoothSnapshot,
   CalendarSnapshot,
   CapsuleRect,
+  ClipboardEntry,
   ControlsHudEvent,
   ControlsSnapshot,
+  DownloadSnapshot,
   FocusSnapshot,
   InitialSnapshot,
   JuiceSearchResult,
@@ -14,6 +17,8 @@ import type {
   MediaSnapshot,
   MonitorInfo,
   NotificationItem,
+  PrivacySnapshot,
+  ShelfFile,
   SystemSnapshot,
   WeatherSnapshot,
 } from "../types/island";
@@ -81,6 +86,7 @@ export const mediaRefresh = () => invoke<void>("media_refresh");
 export const setSystemVolume = (volume: number) =>
   invoke<void>("set_system_volume", { volume: Math.round(Math.max(0, Math.min(100, volume))) });
 export const toggleSystemMute = () => invoke<void>("toggle_system_mute");
+export const toggleMicMute = () => invoke<void>("toggle_mic_mute");
 export const setScreenBrightness = (brightness: number) =>
   invoke<void>("set_screen_brightness", {
     brightness: Math.round(Math.max(0, Math.min(100, brightness))),
@@ -88,6 +94,26 @@ export const setScreenBrightness = (brightness: number) =>
 export const refreshControls = () => invoke<void>("refresh_controls");
 
 export const refreshWeather = () => invoke<void>("refresh_weather");
+
+export const copyClipboardItem = (text: string) =>
+  invoke<void>("copy_clipboard_item", { text });
+export const deleteClipboardItem = (id: string) =>
+  invoke<void>("delete_clipboard_item", { id });
+export const clearClipboardHistory = () => invoke<void>("clear_clipboard_history");
+
+export const addShelfFiles = (paths: string[]) =>
+  invoke<ShelfFile[]>("add_shelf_files", { paths });
+export const removeShelfFile = (id: string) =>
+  invoke<ShelfFile[]>("remove_shelf_file", { id });
+export const clearShelfFiles = () => invoke<ShelfFile[]>("clear_shelf_files");
+export const openPath = (path: string) => invoke<void>("open_path", { path });
+export const revealPath = (path: string) => invoke<void>("reveal_path", { path });
+
+export const saveQuickNotes = (text: string) =>
+  invoke<void>("save_quick_notes", { text });
+
+export const triggerSnip = () => invoke<void>("trigger_snip");
+export const startColorPicker = () => invoke<void>("start_color_picker");
 
 export const dismissNotification = (id: string) =>
   invoke<void>("dismiss_notification_cmd", { id });
@@ -123,10 +149,19 @@ export const quitApp = () => invoke<void>("quit_app");
 
 export async function subscribeIslandEvents(handlers: {
   onMedia?: (data: MediaSnapshot) => void;
+  onSpectrum?: (bands: number[]) => void;
   onControls?: (data: ControlsSnapshot) => void;
   onControlsHud?: (data: ControlsHudEvent) => void;
   onSystem?: (data: SystemSnapshot) => void;
   onWeather?: (data: WeatherSnapshot) => void;
+  onBluetooth?: (data: BluetoothSnapshot) => void;
+  onPrivacy?: (data: PrivacySnapshot) => void;
+  onDownloads?: (data: DownloadSnapshot) => void;
+  onClipboard?: (entries: ClipboardEntry[]) => void;
+  onShelf?: (files: ShelfFile[]) => void;
+  onNotes?: (text: string) => void;
+  onHotkey?: (action: string) => void;
+  onFileDrag?: (dragging: boolean) => void;
   onNotification?: (data: NotificationItem) => void;
   onNotificationsCleared?: () => void;
   onCalendar?: (data: CalendarSnapshot) => void;
@@ -143,17 +178,17 @@ export async function subscribeIslandEvents(handlers: {
     const fn = handlers.onMedia;
     subs.push(listen<EventEnvelope<MediaSnapshot>>("island://media", (e) => fn(e.payload.payload)));
   }
+  if (handlers.onSpectrum) {
+    const fn = handlers.onSpectrum;
+    subs.push(listen<EventEnvelope<number[]>>("island://spectrum", (e) => fn(e.payload.payload)));
+  }
   if (handlers.onControls) {
     const fn = handlers.onControls;
-    subs.push(
-      listen<EventEnvelope<ControlsSnapshot>>("island://controls", (e) => fn(e.payload.payload))
-    );
+    subs.push(listen<EventEnvelope<ControlsSnapshot>>("island://controls", (e) => fn(e.payload.payload)));
   }
   if (handlers.onControlsHud) {
     const fn = handlers.onControlsHud;
-    subs.push(
-      listen<EventEnvelope<ControlsHudEvent>>("island://controls-hud", (e) => fn(e.payload.payload))
-    );
+    subs.push(listen<EventEnvelope<ControlsHudEvent>>("island://controls-hud", (e) => fn(e.payload.payload)));
   }
   if (handlers.onSystem) {
     const fn = handlers.onSystem;
@@ -163,11 +198,41 @@ export async function subscribeIslandEvents(handlers: {
     const fn = handlers.onWeather;
     subs.push(listen<EventEnvelope<WeatherSnapshot>>("island://weather", (e) => fn(e.payload.payload)));
   }
+  if (handlers.onBluetooth) {
+    const fn = handlers.onBluetooth;
+    subs.push(listen<EventEnvelope<BluetoothSnapshot>>("island://bluetooth", (e) => fn(e.payload.payload)));
+  }
+  if (handlers.onPrivacy) {
+    const fn = handlers.onPrivacy;
+    subs.push(listen<EventEnvelope<PrivacySnapshot>>("island://privacy", (e) => fn(e.payload.payload)));
+  }
+  if (handlers.onDownloads) {
+    const fn = handlers.onDownloads;
+    subs.push(listen<EventEnvelope<DownloadSnapshot>>("island://downloads", (e) => fn(e.payload.payload)));
+  }
+  if (handlers.onClipboard) {
+    const fn = handlers.onClipboard;
+    subs.push(listen<EventEnvelope<ClipboardEntry[]>>("island://clipboard", (e) => fn(e.payload.payload)));
+  }
+  if (handlers.onShelf) {
+    const fn = handlers.onShelf;
+    subs.push(listen<EventEnvelope<ShelfFile[]>>("island://shelf", (e) => fn(e.payload.payload)));
+  }
+  if (handlers.onNotes) {
+    const fn = handlers.onNotes;
+    subs.push(listen<EventEnvelope<string>>("island://notes", (e) => fn(e.payload.payload)));
+  }
+  if (handlers.onHotkey) {
+    const fn = handlers.onHotkey;
+    subs.push(listen<EventEnvelope<string>>("island://hotkey", (e) => fn(e.payload.payload)));
+  }
+  if (handlers.onFileDrag) {
+    const fn = handlers.onFileDrag;
+    subs.push(listen<boolean>("island://file-drag", (e) => fn(e.payload)));
+  }
   if (handlers.onNotification) {
     const fn = handlers.onNotification;
-    subs.push(
-      listen<EventEnvelope<NotificationItem>>("island://notification", (e) => fn(e.payload.payload))
-    );
+    subs.push(listen<EventEnvelope<NotificationItem>>("island://notification", (e) => fn(e.payload.payload)));
   }
   if (handlers.onNotificationsCleared) {
     const fn = handlers.onNotificationsCleared;

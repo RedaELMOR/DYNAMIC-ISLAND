@@ -6,6 +6,7 @@ use tracing::warn;
 use crate::core::config::AppSettings;
 use crate::providers::calendar::CalendarEvent;
 use crate::providers::weather::WeatherSnapshot;
+use crate::windows_api::tools::ShelfFile;
 
 pub struct Storage {
     base_dir: PathBuf,
@@ -27,7 +28,8 @@ impl Storage {
     fn read_json<T: DeserializeOwned>(&self, filename: &str) -> Option<T> {
         let path = self.base_dir.join(filename);
         let raw = fs::read_to_string(path).ok()?;
-        serde_json::from_str(&raw).ok()
+        let clean = raw.trim_start_matches('\u{feff}');
+        serde_json::from_str(clean).ok()
     }
 
     fn write_json_atomic<T: Serialize>(&self, filename: &str, data: &T) -> Result<(), String> {
@@ -67,5 +69,21 @@ impl Storage {
 
     pub fn save_calendar_events(&self, events: &[CalendarEvent]) -> Result<(), String> {
         self.write_json_atomic("calendar_events.json", &events)
+    }
+
+    pub fn load_shelf_files(&self) -> Vec<ShelfFile> {
+        self.read_json("shelf.json").unwrap_or_default()
+    }
+
+    pub fn save_shelf_files(&self, files: &[ShelfFile]) -> Result<(), String> {
+        self.write_json_atomic("shelf.json", &files)
+    }
+
+    pub fn load_notes(&self) -> String {
+        self.read_json::<String>("notes.json").unwrap_or_default()
+    }
+
+    pub fn save_notes(&self, text: &str) -> Result<(), String> {
+        self.write_json_atomic("notes.json", &text)
     }
 }

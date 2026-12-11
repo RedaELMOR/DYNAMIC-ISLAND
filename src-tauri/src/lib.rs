@@ -7,7 +7,8 @@ use std::sync::Arc;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, DragDropEvent, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
 };
 use tokio::sync::Notify;
 use tracing::{info, warn};
@@ -16,11 +17,13 @@ use crate::core::config::AppSettings;
 use crate::core::events::{ActivityBanner, AppEvent, EventBus};
 use crate::core::state::{AppState, CapsuleRect, InitialSnapshot};
 use crate::persistence::store::Storage;
+use crate::providers::bluetooth::start_bluetooth_provider;
 use crate::providers::calendar::{
     add_calendar_event, delete_calendar_event, parse_ics_events, start_calendar_provider,
     CalendarSnapshot,
 };
 use crate::providers::controls::{start_controls_provider, ControlsCommand, ControlsController};
+use crate::providers::downloads::start_downloads_provider;
 use crate::providers::focus::{start_focus_provider, FocusController};
 use crate::providers::juicewrld::{
     fetch_random_track, search_tracks, JuiceSearchResult, JuiceTrack,
@@ -30,15 +33,22 @@ use crate::providers::notifications::{
     clear_notifications, dismiss_notification, push_notification, start_notification_provider,
     NotificationItem,
 };
+use crate::providers::spectrum::start_spectrum_provider;
 use crate::providers::system::start_system_provider;
 use crate::providers::weather::start_weather_provider;
-use crate::windows_api::clipboard::start_clipboard_watcher;
+use crate::windows_api::clipboard::{start_clipboard_watcher, write_clipboard_text};
 use crate::windows_api::fullscreen::start_fullscreen_watcher;
+use crate::windows_api::hotkeys::start_hotkey_listener;
 use crate::windows_api::overlay::{
     configure_overlay_window, list_monitors, position_overlay_window, set_keyboard_input_enabled,
     start_hit_test_loop, MonitorInfoDto,
 };
+use crate::windows_api::privacy::start_privacy_watcher;
 use crate::windows_api::startup::set_startup_enabled;
+use crate::windows_api::tools::{
+    add_files_to_shelf, clear_shelf, launch_eyedropper_picker, open_with_shell,
+    remove_file_from_shelf, reveal_file_in_explorer, save_notes, trigger_windows_snip, ShelfFile,
+};
 
 struct RuntimeHandles {
     state: Arc<AppState>,
@@ -58,7 +68,7 @@ fn open_or_focus_settings(app: &AppHandle) -> Result<(), String> {
 
     WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Neon Island — Settings")
-        .inner_size(780.0, 580.0)
+        .inner_size(800.0, 600.0)
         .min_inner_size(680.0, 500.0)
         .decorations(false)
         .resizable(true)
@@ -181,7 +191,6 @@ fn set_horizontal_offset(
     offset: i32,
     persist: bool,
 ) -> Result<i32, String> {
-    // Magnetic snap to center within 14px
     let snapped = if offset.abs() <= 14 {
         0
     } else {
@@ -245,6 +254,11 @@ fn toggle_system_mute(handles: State<'_, RuntimeHandles>) -> Result<(), String> 
 }
 
 #[tauri::command]
+fn toggle_mic_mute(handles: State<'_, RuntimeHandles>) -> Result<(), String> {
+    handles.controls.send(ControlsCommand::ToggleMicMute)
+}
+
+#[tauri::command]
 fn set_screen_brightness(handles: State<'_, RuntimeHandles>, brightness: u8) -> Result<(), String> {
     handles
         .controls
@@ -259,6 +273,73 @@ fn refresh_controls(handles: State<'_, RuntimeHandles>) -> Result<(), String> {
 #[tauri::command]
 fn refresh_weather(handles: State<'_, RuntimeHandles>) {
     handles.weather_refresh.notify_one();
+}
+
+#[tauri::command]
+fn copy_clipboard_item(text: String) -> Result<(), String> {
+    write_clipboard_text(&text)
+}
+
+#[tauri::command]
+fn delete_clipboard_item(handles: State<'_, RuntimeHandles>, id: String) {
+    let updated = {
+        let mut hist = handles.state.clipboard_history.write().unwrap();
+        hist.retain(|e| e.id != id);
+        hist.clone()
+    };
+    handles
+        .state
+        .event_bus
+        .publish(AppEvent::ClipboardUpdated(updated));
+}
+
+#[tauri::command]
+fn clear_clipboard_history(handles: State<'_, RuntimeHandles>) {
+    handles.state.clipboard_history.write().unwrap().clear();
+    handles
+        .state
+        .event_bus
+        .publish(AppEvent::ClipboardUpdated(Vec::new()));
+}
+
+#[tauri::command]
+fn add_shelf_files(handles: State<'_, RuntimeHandles>, paths: Vec<String>) -> Vec<ShelfFile> {
+    add_files_to_shelf(&handles.state, paths)
+}
+
+#[tauri::command]
+fn remove_shelf_file(handles: State<'_, RuntimeHandles>, id: String) -> Vec<ShelfFile> {
+    remove_file_from_shelf(&handles.state, &id)
+}
+
+#[tauri::command]
+fn clear_shelf_files(handles: State<'_, RuntimeHandles>) -> Vec<ShelfFile> {
+    clear_shelf(&handles.state)
+}
+
+#[tauri::command]
+fn open_path(path: String) -> Result<(), String> {
+    open_with_shell(&path)
+}
+
+#[tauri::command]
+fn reveal_path(path: String) -> Result<(), String> {
+    reveal_file_in_explorer(&path)
+}
+
+#[tauri::command]
+fn save_quick_notes(handles: State<'_, RuntimeHandles>, text: String) -> Result<(), String> {
+    save_notes(&handles.state, text)
+}
+
+#[tauri::command]
+fn trigger_snip() -> Result<(), String> {
+    trigger_windows_snip()
+}
+
+#[tauri::command]
+fn start_color_picker(handles: State<'_, RuntimeHandles>) {
+    launch_eyedropper_picker(handles.state.clone());
 }
 
 #[tauri::command]
@@ -305,6 +386,7 @@ fn trigger_activity_banner(
             subtitle,
             accent,
             duration_ms: 4000,
+            action_path: None,
         }));
 }
 
@@ -395,6 +477,9 @@ fn setup_tray(app: &AppHandle, state: Arc<AppState>) -> tauri::Result<()> {
     let toggle_item = MenuItem::with_id(app, "toggle", "Show / Hide Island", true, None::<&str>)?;
     let recenter_item =
         MenuItem::with_id(app, "recenter", "Reset Position to Center", true, None::<&str>)?;
+    let picker_item =
+        MenuItem::with_id(app, "color_picker", "Pick Screen Color (Alt+Shift+C)", true, None::<&str>)?;
+    let snip_item = MenuItem::with_id(app, "snip", "Quick Screen Snip", true, None::<&str>)?;
     let test_notif = MenuItem::with_id(
         app,
         "test_notif",
@@ -410,6 +495,8 @@ fn setup_tray(app: &AppHandle, state: Arc<AppState>) -> tauri::Result<()> {
         &[
             &toggle_item,
             &recenter_item,
+            &picker_item,
+            &snip_item,
             &test_notif,
             &settings_item,
             &quit_item,
@@ -439,6 +526,10 @@ fn setup_tray(app: &AppHandle, state: Arc<AppState>) -> tauri::Result<()> {
                 state_menu
                     .event_bus
                     .publish(AppEvent::SettingsUpdated(updated));
+            }
+            "color_picker" => launch_eyedropper_picker(state_menu.clone()),
+            "snip" => {
+                let _ = trigger_windows_snip();
             }
             "test_notif" => {
                 push_notification(
@@ -506,6 +597,52 @@ pub fn run() {
                     let _ = island_win.hide();
                 }
 
+                // Native OS file drag-and-drop onto the island pins files into the Drop Zone Shelf
+                let drop_state = state.clone();
+                let drop_win = island_win.clone();
+                island_win.on_window_event(move |event| {
+                    if let WindowEvent::DragDrop(dd) = event {
+                        match dd {
+                            DragDropEvent::Enter { .. } => {
+                                let _ = drop_win.emit("island://file-drag", true);
+                            }
+                            DragDropEvent::Leave => {
+                                let _ = drop_win.emit("island://file-drag", false);
+                            }
+                            DragDropEvent::Drop { paths, .. } => {
+                                let _ = drop_win.emit("island://file-drag", false);
+                                let str_paths: Vec<String> = paths
+                                    .iter()
+                                    .map(|p| p.to_string_lossy().to_string())
+                                    .collect();
+                                if !str_paths.is_empty() {
+                                    let count = str_paths.len();
+                                    add_files_to_shelf(&drop_state, str_paths);
+                                    drop_state.event_bus.publish(AppEvent::ActivityTriggered(
+                                        ActivityBanner {
+                                            id: format!(
+                                                "shelf-drop-{}",
+                                                chrono::Utc::now().timestamp_millis()
+                                            ),
+                                            kind: "shelf".to_string(),
+                                            title: format!(
+                                                "Pinned {} {} to Shelf",
+                                                count,
+                                                if count == 1 { "File" } else { "Files" }
+                                            ),
+                                            subtitle: "Open Shelf tab to access anytime".to_string(),
+                                            accent: Some("#9B7BFF".to_string()),
+                                            duration_ms: 3400,
+                                            action_path: None,
+                                        },
+                                    ));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+
                 start_hit_test_loop(island_win.clone(), state.clone());
                 start_fullscreen_watcher(island_win, state.clone());
             }
@@ -515,6 +652,11 @@ pub fn run() {
             let focus = start_focus_provider(state.clone());
             let weather_refresh = start_weather_provider(state.clone());
             start_system_provider(state.clone());
+            start_spectrum_provider(state.clone());
+            start_bluetooth_provider(state.clone());
+            start_downloads_provider(state.clone());
+            start_privacy_watcher(state.clone());
+            start_hotkey_listener(state.clone());
             start_notification_provider(state.clone());
             start_calendar_provider(state.clone());
             start_clipboard_watcher(state.clone());
@@ -549,9 +691,21 @@ pub fn run() {
             media_refresh,
             set_system_volume,
             toggle_system_mute,
+            toggle_mic_mute,
             set_screen_brightness,
             refresh_controls,
             refresh_weather,
+            copy_clipboard_item,
+            delete_clipboard_item,
+            clear_clipboard_history,
+            add_shelf_files,
+            remove_shelf_file,
+            clear_shelf_files,
+            open_path,
+            reveal_path,
+            save_quick_notes,
+            trigger_snip,
+            start_color_picker,
             dismiss_notification_cmd,
             clear_notifications_cmd,
             send_test_notification,

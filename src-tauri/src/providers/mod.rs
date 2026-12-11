@@ -1,8 +1,11 @@
+pub mod bluetooth;
 pub mod calendar;
 pub mod controls;
+pub mod downloads;
 pub mod focus;
 pub mod juicewrld;
 pub mod media;
 pub mod notifications;
+pub mod spectrum;
 pub mod system;
 pub mod weather;

@@ -1,18 +1,28 @@
 export interface EnabledModules {
   media: boolean;
   juiceWrld: boolean;
+  lyrics: boolean;
+  audioVisualizer: boolean;
+  adaptiveGlow: boolean;
   controls: boolean;
+  shelf: boolean;
   weather: boolean;
   system: boolean;
+  gpuTelemetry: boolean;
   notifications: boolean;
   calendar: boolean;
   focus: boolean;
   clipboardToast: boolean;
+  downloads: boolean;
+  bluetooth: boolean;
+  privacyDots: boolean;
+  hotkeys: boolean;
 }
 
 export interface SystemMetricsVisibility {
   cpu: boolean;
   ram: boolean;
+  gpu: boolean;
   network: boolean;
   battery: boolean;
 }
@@ -79,6 +89,13 @@ export interface BatteryInfo {
   remainingMins: number | null;
 }
 
+export interface GpuInfo {
+  available: boolean;
+  name: string;
+  percent: number;
+  tempC: number | null;
+}
+
 export interface SystemSnapshot {
   cpuPercent: number;
   ramPercent: number;
@@ -87,8 +104,10 @@ export interface SystemSnapshot {
   netDownKbps: number;
   netUpKbps: number;
   battery: BatteryInfo;
+  gpu: GpuInfo;
   cpuHistory: number[];
   ramHistory: number[];
+  gpuHistory: number[];
 }
 
 export interface HourlyForecastPoint {
@@ -114,6 +133,61 @@ export interface WeatherSnapshot {
   hourly: HourlyForecastPoint[];
   updatedAtIso: string;
   error: string | null;
+}
+
+export interface BluetoothDevice {
+  id: string;
+  name: string;
+  connected: boolean;
+  battery: number | null;
+}
+
+export interface BluetoothSnapshot {
+  devices: BluetoothDevice[];
+}
+
+export interface PrivacySnapshot {
+  micActive: boolean;
+  micApps: string[];
+  camActive: boolean;
+  camApps: string[];
+}
+
+export interface ActiveDownload {
+  id: string;
+  filename: string;
+  path: string;
+  bytesDownloaded: number;
+  speedKbps: number;
+}
+
+export interface CompletedDownload {
+  filename: string;
+  path: string;
+  sizeBytes: number;
+  finishedAtMs: number;
+}
+
+export interface DownloadSnapshot {
+  active: ActiveDownload[];
+  recent: CompletedDownload[];
+}
+
+export interface ClipboardEntry {
+  id: string;
+  text: string;
+  preview: string;
+  timestampMs: number;
+}
+
+export interface ShelfFile {
+  id: string;
+  path: string;
+  name: string;
+  ext: string;
+  sizeBytes: number;
+  isDir: boolean;
+  addedAtMs: number;
 }
 
 export interface NotificationItem {
@@ -159,6 +233,7 @@ export interface ActivityBanner {
   subtitle: string;
   accent: string | null;
   durationMs: number;
+  actionPath?: string | null;
 }
 
 export interface MonitorInfo {
@@ -177,6 +252,8 @@ export interface ControlsSnapshot {
   volumeAvailable: boolean;
   volume: number;
   muted: boolean;
+  micAvailable: boolean;
+  micMuted: boolean;
   brightnessAvailable: boolean;
   brightness: number;
 }
@@ -193,6 +270,12 @@ export interface InitialSnapshot {
   controls: ControlsSnapshot;
   system: SystemSnapshot;
   weather: WeatherSnapshot;
+  bluetooth: BluetoothSnapshot;
+  privacy: PrivacySnapshot;
+  downloads: DownloadSnapshot;
+  clipboardHistory: ClipboardEntry[];
+  shelfFiles: ShelfFile[];
+  notes: string;
   calendar: CalendarSnapshot;
   focus: FocusSnapshot;
   notifications: NotificationItem[];
@@ -218,6 +301,8 @@ export interface JuiceTrack {
   path: string;
   streamUrl: string;
   artworkUrl: string | null;
+  lyrics: string | null;
+  hasSyncedLyrics: boolean;
 }
 
 export interface JuiceSearchResult {
@@ -235,11 +320,13 @@ export type IslandMode =
   | "notification"
   | "activity"
   | "hud"
+  | "dropzone"
   | "focus";
 
 export type ExpandedTab =
   | "media"
   | "controls"
+  | "shelf"
   | "weather"
   | "system"
   | "calendar"

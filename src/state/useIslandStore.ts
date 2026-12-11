@@ -7,14 +7,19 @@ import {
 import type {
   ActivityBanner,
   AppSettings,
+  BluetoothSnapshot,
   CalendarSnapshot,
+  ClipboardEntry,
   ControlsHudEvent,
   ControlsSnapshot,
+  DownloadSnapshot,
   ExpandedTab,
   FocusSnapshot,
   IslandMode,
   MediaSnapshot,
   NotificationItem,
+  PrivacySnapshot,
+  ShelfFile,
   SystemSnapshot,
   WeatherSnapshot,
 } from "../types/island";
@@ -37,17 +42,27 @@ export const DEFAULT_SETTINGS: AppSettings = {
   modules: {
     media: true,
     juiceWrld: true,
+    lyrics: true,
+    audioVisualizer: true,
+    adaptiveGlow: true,
     controls: true,
+    shelf: true,
     weather: true,
     system: true,
+    gpuTelemetry: true,
     notifications: true,
     calendar: true,
     focus: true,
     clipboardToast: true,
+    downloads: true,
+    bluetooth: true,
+    privacyDots: true,
+    hotkeys: true,
   },
   systemMetrics: {
     cpu: true,
     ram: true,
+    gpu: true,
     network: true,
     battery: true,
   },
@@ -87,6 +102,8 @@ const EMPTY_CONTROLS: ControlsSnapshot = {
   volumeAvailable: true,
   volume: 50,
   muted: false,
+  micAvailable: false,
+  micMuted: false,
   brightnessAvailable: false,
   brightness: 70,
 };
@@ -106,8 +123,15 @@ const EMPTY_SYSTEM: SystemSnapshot = {
     batterySaver: false,
     remainingMins: null,
   },
+  gpu: {
+    available: false,
+    name: "",
+    percent: 0,
+    tempC: null,
+  },
   cpuHistory: [],
   ramHistory: [],
+  gpuHistory: [],
 };
 
 const EMPTY_WEATHER: WeatherSnapshot = {
@@ -148,14 +172,27 @@ const EMPTY_FOCUS: FocusSnapshot = {
 export function useIslandStore() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [media, setMedia] = useState<MediaSnapshot>(EMPTY_MEDIA);
+  const [spectrum, setSpectrum] = useState<number[]>([0, 0, 0, 0, 0, 0, 0, 0]);
   const [controls, setControls] = useState<ControlsSnapshot>(EMPTY_CONTROLS);
   const [system, setSystem] = useState<SystemSnapshot>(EMPTY_SYSTEM);
   const [weather, setWeather] = useState<WeatherSnapshot>(EMPTY_WEATHER);
+  const [bluetooth, setBluetooth] = useState<BluetoothSnapshot>({ devices: [] });
+  const [privacy, setPrivacy] = useState<PrivacySnapshot>({
+    micActive: false,
+    micApps: [],
+    camActive: false,
+    camApps: [],
+  });
+  const [downloads, setDownloads] = useState<DownloadSnapshot>({ active: [], recent: [] });
+  const [clipboardHistory, setClipboardHistory] = useState<ClipboardEntry[]>([]);
+  const [shelfFiles, setShelfFiles] = useState<ShelfFile[]>([]);
+  const [notes, setNotes] = useState<string>("");
   const [calendar, setCalendar] = useState<CalendarSnapshot>(EMPTY_CALENDAR);
   const [focus, setFocus] = useState<FocusSnapshot>(EMPTY_FOCUS);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [notificationAccess, setNotificationAccess] = useState<string>("checking");
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isFileDragging, setIsFileDragging] = useState<boolean>(false);
 
   const [isHovered, setIsHovered] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -175,13 +212,6 @@ export function useIslandStore() {
   const hoveredRef = useRef(isHovered);
   hoveredRef.current = isHovered;
 
-  const scheduleHudClear = useCallback((durationMs: number) => {
-    if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
-    hudTimerRef.current = window.setTimeout(() => {
-      setActiveHud(null);
-    }, durationMs);
-  }, []);
-
   const scheduleNotifClear = useCallback((durationMs: number) => {
     if (notifTimerRef.current) window.clearTimeout(notifTimerRef.current);
     notifTimerRef.current = window.setTimeout(() => {
@@ -200,7 +230,13 @@ export function useIslandStore() {
     }, durationMs);
   }, []);
 
-  // Load initial backend snapshot and attach typed event listeners
+  const scheduleHudClear = useCallback((durationMs: number) => {
+    if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+    hudTimerRef.current = window.setTimeout(() => {
+      setActiveHud(null);
+    }, durationMs);
+  }, []);
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
 
@@ -216,6 +252,12 @@ export function useIslandStore() {
         setLiveMediaPos(snap.media.positionSecs);
         setSystem(snap.system);
         setWeather(snap.weather);
+        setBluetooth(snap.bluetooth);
+        setPrivacy(snap.privacy);
+        setDownloads(snap.downloads);
+        setClipboardHistory(snap.clipboardHistory);
+        setShelfFiles(snap.shelfFiles);
+        setNotes(snap.notes);
         setCalendar(snap.calendar);
         setFocus(snap.focus);
         setNotifications(snap.notifications);
@@ -229,6 +271,7 @@ export function useIslandStore() {
         setMedia(data);
         setLiveMediaPos(data.positionSecs);
       },
+      onSpectrum: (bands) => setSpectrum(bands),
       onControls: (data) => setControls(data),
       onControlsHud: (hud) => {
         setActiveHud(hud);
@@ -236,6 +279,13 @@ export function useIslandStore() {
       },
       onSystem: (data) => setSystem(data),
       onWeather: (data) => setWeather(data),
+      onBluetooth: (data) => setBluetooth(data),
+      onPrivacy: (data) => setPrivacy(data),
+      onDownloads: (data) => setDownloads(data),
+      onClipboard: (entries) => setClipboardHistory(entries),
+      onShelf: (files) => setShelfFiles(files),
+      onNotes: (text) => setNotes(text),
+      onFileDrag: (dragging) => setIsFileDragging(dragging),
       onNotification: (item) => {
         setNotifications((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 25));
         setActiveNotification(item);
@@ -271,7 +321,6 @@ export function useIslandStore() {
     };
   }, [scheduleActivityClear, scheduleHudClear, scheduleNotifClear]);
 
-  // Lightweight 1-second clock and playback progress interpolation
   useEffect(() => {
     const id = window.setInterval(() => {
       setNow(new Date());
@@ -294,6 +343,9 @@ export function useIslandStore() {
   }, []);
 
   const mode: IslandMode = useMemo(() => {
+    if (isFileDragging && settings.modules.shelf) {
+      return "dropzone";
+    }
     if (isExpanded) {
       return activeTab === "focus" ? "focus" : "expanded";
     }
@@ -311,6 +363,7 @@ export function useIslandStore() {
     }
     return "idle";
   }, [
+    isFileDragging,
     isExpanded,
     activeTab,
     activeNotification,
@@ -318,6 +371,7 @@ export function useIslandStore() {
     activeActivity,
     media.hasSession,
     media.isPlaying,
+    settings.modules.shelf,
     settings.modules.media,
     settings.modules.controls,
     settings.modules.notifications,
@@ -329,9 +383,17 @@ export function useIslandStore() {
     settings,
     setSettings,
     media: { ...media, positionSecs: liveMediaPos },
+    spectrum,
     controls,
     system,
     weather,
+    bluetooth,
+    privacy,
+    downloads,
+    clipboardHistory,
+    shelfFiles,
+    notes,
+    setNotes,
     calendar,
     focus,
     notifications,

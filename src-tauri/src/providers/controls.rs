@@ -13,6 +13,8 @@ pub struct ControlsSnapshot {
     pub volume_available: bool,
     pub volume: u8,
     pub muted: bool,
+    pub mic_available: bool,
+    pub mic_muted: bool,
     pub brightness_available: bool,
     pub brightness: u8,
 }
@@ -23,6 +25,8 @@ impl Default for ControlsSnapshot {
             volume_available: false,
             volume: 50,
             muted: false,
+            mic_available: false,
+            mic_muted: false,
             brightness_available: false,
             brightness: 70,
         }
@@ -42,6 +46,7 @@ pub enum ControlsCommand {
     SetVolume(u8),
     ToggleMute,
     SetMute(bool),
+    ToggleMicMute,
     SetBrightness(u8),
     Refresh,
 }
@@ -68,7 +73,7 @@ mod win_controls {
     use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
-        eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+        eCapture, eCommunications, eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CLSCTX_ALL, CLSCTX_INPROC_SERVER,
@@ -115,6 +120,33 @@ mod win_controls {
                     .SetMasterVolumeLevelScalar(scalar, std::ptr::null())
                     .is_ok()
             }
+        }
+
+        fn set_mute(&self, muted: bool) -> bool {
+            unsafe { self.endpoint.SetMute(muted, std::ptr::null()).is_ok() }
+        }
+    }
+
+    struct MicHandle {
+        endpoint: IAudioEndpointVolume,
+    }
+
+    impl MicHandle {
+        fn open() -> Option<Self> {
+            unsafe {
+                let enumerator: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+                let device = enumerator
+                    .GetDefaultAudioEndpoint(eCapture, eCommunications)
+                    .or_else(|_| enumerator.GetDefaultAudioEndpoint(eCapture, eConsole))
+                    .ok()?;
+                let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
+                Some(Self { endpoint })
+            }
+        }
+
+        fn is_muted(&self) -> Option<bool> {
+            unsafe { self.endpoint.GetMute().ok().map(|b| b.as_bool()) }
         }
 
         fn set_mute(&self, muted: bool) -> bool {
@@ -372,17 +404,21 @@ mod win_controls {
                 }
 
                 let mut audio = AudioHandle::open();
+                let mut mic = MicHandle::open();
                 let wmi_bright = WmiBrightness::open();
                 let use_dxva2 = wmi_bright.is_none() && dxva2_read_brightness().is_some();
 
                 debug!(
-                    "controls worker ready: audio={} wmi_brightness={} dxva2={}",
+                    "controls worker ready: audio={} mic={} wmi_brightness={} dxva2={}",
                     audio.is_some(),
+                    mic.is_some(),
                     wmi_bright.is_some(),
                     use_dxva2
                 );
 
-                let read_all = |audio: &mut Option<AudioHandle>| -> ControlsSnapshot {
+                let read_all = |audio: &mut Option<AudioHandle>,
+                                mic: &mut Option<MicHandle>|
+                 -> ControlsSnapshot {
                     let (volume_available, volume, muted) = match audio.as_ref().and_then(|a| a.read()) {
                         Some((v, m)) => (true, v, m),
                         None => {
@@ -390,6 +426,17 @@ mod win_controls {
                             match audio.as_ref().and_then(|a| a.read()) {
                                 Some((v, m)) => (true, v, m),
                                 None => (false, 50, false),
+                            }
+                        }
+                    };
+
+                    let (mic_available, mic_muted) = match mic.as_ref().and_then(|m| m.is_muted()) {
+                        Some(m) => (true, m),
+                        None => {
+                            *mic = MicHandle::open();
+                            match mic.as_ref().and_then(|m| m.is_muted()) {
+                                Some(m) => (true, m),
+                                None => (false, false),
                             }
                         }
                     };
@@ -412,22 +459,24 @@ mod win_controls {
                         volume_available,
                         volume,
                         muted,
+                        mic_available,
+                        mic_muted,
                         brightness_available,
                         brightness,
                     }
                 };
 
-                let mut last = read_all(&mut audio);
+                let mut last = read_all(&mut audio, &mut mic);
                 *state.controls.write().unwrap() = last.clone();
                 state.event_bus.publish(AppEvent::ControlsUpdated(last.clone()));
 
                 let mut poll_ticks: u32 = 0;
 
                 loop {
-                    // Drain and coalesce rapid slider drag commands so only the freshest value executes
                     let mut pending_vol: Option<u8> = None;
                     let mut pending_mute: Option<bool> = None;
                     let mut toggle_mute = false;
+                    let mut toggle_mic = false;
                     let mut pending_bright: Option<u8> = None;
                     let mut force_refresh = false;
 
@@ -436,6 +485,7 @@ mod win_controls {
                             ControlsCommand::SetVolume(v) => pending_vol = Some(v.min(100)),
                             ControlsCommand::SetMute(m) => pending_mute = Some(m),
                             ControlsCommand::ToggleMute => toggle_mute = !toggle_mute,
+                            ControlsCommand::ToggleMicMute => toggle_mic = !toggle_mic,
                             ControlsCommand::SetBrightness(b) => pending_bright = Some(b.min(100)),
                             ControlsCommand::Refresh => force_refresh = true,
                         }
@@ -475,6 +525,20 @@ mod win_controls {
                         }
                     }
 
+                    if toggle_mic {
+                        if mic.is_none() {
+                            mic = MicHandle::open();
+                        }
+                        if let Some(m_handle) = &mic {
+                            let target = !last.mic_muted;
+                            if m_handle.set_mute(target) {
+                                last.mic_available = true;
+                                last.mic_muted = target;
+                                local_changed = true;
+                            }
+                        }
+                    }
+
                     if let Some(b) = pending_bright {
                         let ok = if let Some(wmi) = &wmi_bright {
                             wmi.set(b)
@@ -504,7 +568,7 @@ mod win_controls {
                     if check_external {
                         let enabled = state.settings.read().unwrap().modules.controls;
                         if enabled {
-                            let current = read_all(&mut audio);
+                            let current = read_all(&mut audio, &mut mic);
                             if current != last {
                                 let vol_changed =
                                     current.volume != last.volume || current.muted != last.muted;

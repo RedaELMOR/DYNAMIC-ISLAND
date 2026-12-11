@@ -1,5 +1,6 @@
-import { type FormEvent, type MouseEvent } from "react";
+import { useMemo, useState, type FormEvent, type MouseEvent } from "react";
 import {
+  AlignLeft,
   Disc3,
   Loader2,
   Pause,
@@ -24,14 +25,17 @@ import {
 import type { JuicePlayerController } from "../../state/useJuicePlayer";
 import type { MediaSnapshot, MediaSourceMode } from "../../types/island";
 import { formatDuration } from "../../utils/format";
+import { findActiveLyricIndex, parseSyncedLyrics } from "../../utils/lyrics";
 import { AudioVisualizer } from "../AudioVisualizer";
 
 interface Props {
   media: MediaSnapshot;
+  spectrum: number[];
   juice: JuicePlayerController;
   sourceMode: MediaSourceMode;
   setSourceMode: (mode: MediaSourceMode) => void;
   juiceEnabled: boolean;
+  lyricsEnabled: boolean;
   browsingJuice: boolean;
   setBrowsingJuice: (open: boolean) => void;
   reducedMotion: boolean;
@@ -46,15 +50,28 @@ const CATEGORIES = [
 
 export function MediaPanel({
   media,
+  spectrum,
   juice,
   sourceMode,
   setSourceMode,
   juiceEnabled,
+  lyricsEnabled,
   browsingJuice,
   setBrowsingJuice,
   reducedMotion,
 }: Props) {
+  const [showLyrics, setShowLyrics] = useState(false);
   const effectiveSource: MediaSourceMode = juiceEnabled ? sourceMode : "system";
+
+  const syncedLines = useMemo(
+    () => parseSyncedLyrics(juice.currentTrack?.lyrics),
+    [juice.currentTrack?.lyrics]
+  );
+
+  const activeLyricIdx = useMemo(
+    () => findActiveLyricIndex(syncedLines, juice.currentTime),
+    [syncedLines, juice.currentTime]
+  );
 
   const handleSystemSeek = (e: MouseEvent<HTMLDivElement>) => {
     if (media.durationSecs <= 0) return;
@@ -82,6 +99,7 @@ export function MediaPanel({
           className={`mini-seg-btn ${effectiveSource === "system" ? "active" : ""}`}
           onClick={() => {
             setBrowsingJuice(false);
+            setShowLyrics(false);
             setAllowKeyboardInput(false).catch(() => {});
             setSourceMode("system");
           }}
@@ -98,6 +116,16 @@ export function MediaPanel({
 
       {effectiveSource === "juice" && (
         <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          {lyricsEnabled && juice.currentTrack?.lyrics && !browsingJuice && (
+            <button
+              className={`mini-action-btn ${showLyrics ? "active" : ""}`}
+              onClick={() => setShowLyrics((s) => !s)}
+              title="Toggle synced lyrics"
+            >
+              <AlignLeft size={11} />
+              Lyrics
+            </button>
+          )}
           <button
             className="mini-action-btn"
             onClick={() => {
@@ -198,6 +226,7 @@ export function MediaPanel({
                         {track.category}
                         {track.era ? ` · ${track.era}` : ""}
                         {track.length ? ` · ${track.length}` : ""}
+                        {track.hasSyncedLyrics ? " · Synced Lyrics" : ""}
                       </span>
                     </div>
                     <Play size={12} fill={isCurrent ? "currentColor" : "none"} />
@@ -245,6 +274,39 @@ export function MediaPanel({
             </div>
             {juice.error && <div style={{ color: "#ff8c9b", fontSize: 11 }}>{juice.error}</div>}
           </div>
+        ) : showLyrics && track.lyrics ? (
+          <div className="lyrics-box">
+            {syncedLines.length > 0 ? (
+              <div className="lyrics-synced">
+                {[-1, 0, 1].map((offset) => {
+                  const idx = Math.max(0, activeLyricIdx) + offset;
+                  const line = syncedLines[idx];
+                  if (!line) return <div key={offset} className="lyric-line dim" />;
+                  return (
+                    <button
+                      key={`${idx}-${line.timeSecs}`}
+                      className={`lyric-line ${offset === 0 ? "active" : "dim"} truncate`}
+                      onClick={() => juice.seek(line.timeSecs)}
+                    >
+                      {line.text}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="lyrics-plain">{track.lyrics}</div>
+            )}
+
+            <div className="media-progress-row">
+              <span className="time-label tabular">{formatDuration(juice.currentTime)}</span>
+              <div className="progress-track" onClick={handleJuiceSeek}>
+                <div className="progress-fill" style={{ width: `${pct}%` }} />
+              </div>
+              <span className="time-label right tabular">
+                {juice.duration > 0 ? formatDuration(juice.duration) : track.length || "0:00"}
+              </span>
+            </div>
+          </div>
         ) : (
           <>
             <div className="media-top">
@@ -277,12 +339,18 @@ export function MediaPanel({
                       {track.category}
                       {track.era ? ` · ${track.era}` : ""}
                     </span>
-                    <AudioVisualizer playing={juice.isPlaying} reduced={reducedMotion} />
+                    <AudioVisualizer
+                      playing={juice.isPlaying}
+                      reduced={reducedMotion}
+                      spectrum={spectrum}
+                      bars={8}
+                    />
                   </div>
                   <div className="media-title truncate">{track.title}</div>
                   <div className="media-artist truncate">
-                    {track.artist}
-                    {track.album && track.album !== track.era ? ` · ${track.album}` : ""}
+                    {syncedLines.length > 0 && activeLyricIdx >= 0 && lyricsEnabled
+                      ? syncedLines[activeLyricIdx].text
+                      : `${track.artist}${track.album && track.album !== track.era ? ` · ${track.album}` : ""}`}
                   </div>
                 </motion.div>
               </AnimatePresence>
@@ -351,7 +419,6 @@ export function MediaPanel({
     );
   }
 
-  // System GSMTC mode
   const progressPct =
     media.durationSecs > 0
       ? Math.max(0, Math.min(100, (media.positionSecs / media.durationSecs) * 100))
@@ -427,7 +494,12 @@ export function MediaPanel({
               >
                 <div className="media-source">
                   <span>{media.sourceApp || "Now Playing"}</span>
-                  <AudioVisualizer playing={media.isPlaying} reduced={reducedMotion} />
+                  <AudioVisualizer
+                    playing={media.isPlaying}
+                    reduced={reducedMotion}
+                    spectrum={spectrum}
+                    bars={8}
+                  />
                 </div>
                 <div className="media-title truncate">{media.title || "Untitled Track"}</div>
                 <div className="media-artist truncate">

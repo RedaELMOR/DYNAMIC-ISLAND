@@ -5,13 +5,22 @@ use serde::{Deserialize, Serialize};
 pub struct EnabledModules {
     pub media: bool,
     pub juice_wrld: bool,
+    pub lyrics: bool,
+    pub audio_visualizer: bool,
+    pub adaptive_glow: bool,
     pub controls: bool,
+    pub shelf: bool,
     pub weather: bool,
     pub system: bool,
+    pub gpu_telemetry: bool,
     pub notifications: bool,
     pub calendar: bool,
     pub focus: bool,
     pub clipboard_toast: bool,
+    pub downloads: bool,
+    pub bluetooth: bool,
+    pub privacy_dots: bool,
+    pub hotkeys: bool,
 }
 
 impl Default for EnabledModules {
@@ -19,22 +28,32 @@ impl Default for EnabledModules {
         Self {
             media: true,
             juice_wrld: true,
+            lyrics: true,
+            audio_visualizer: true,
+            adaptive_glow: true,
             controls: true,
+            shelf: true,
             weather: true,
             system: true,
+            gpu_telemetry: true,
             notifications: true,
             calendar: true,
             focus: true,
             clipboard_toast: true,
+            downloads: true,
+            bluetooth: true,
+            privacy_dots: true,
+            hotkeys: true,
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct SystemMetricsVisibility {
     pub cpu: bool,
     pub ram: bool,
+    pub gpu: bool,
     pub network: bool,
     pub battery: bool,
 }
@@ -44,6 +63,7 @@ impl Default for SystemMetricsVisibility {
         Self {
             cpu: true,
             ram: true,
+            gpu: true,
             network: true,
             battery: true,
         }
@@ -51,7 +71,7 @@ impl Default for SystemMetricsVisibility {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct NotificationPrefs {
     pub enabled: bool,
     pub duration_secs: u64,
@@ -73,7 +93,7 @@ impl Default for NotificationPrefs {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct WeatherConfig {
     pub location_query: String,
     pub unit: String,
@@ -93,7 +113,7 @@ impl Default for WeatherConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub start_with_windows: bool,
     pub launch_minimized: bool,

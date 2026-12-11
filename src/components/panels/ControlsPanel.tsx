@@ -1,21 +1,48 @@
 import { useEffect, useRef, useState, type PointerEvent, type WheelEvent } from "react";
 import { motion } from "framer-motion";
-import { Sun, Volume1, Volume2, VolumeX } from "lucide-react";
+import {
+  Bluetooth,
+  Camera,
+  Mic,
+  MicOff,
+  Pipette,
+  Scissors,
+  Sun,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import {
   setScreenBrightness,
   setSystemVolume,
+  startColorPicker,
+  toggleMicMute,
   toggleSystemMute,
+  triggerSnip,
 } from "../../api/tauri";
-import type { ControlsSnapshot } from "../../types/island";
+import type {
+  BluetoothSnapshot,
+  ControlsSnapshot,
+  PrivacySnapshot,
+} from "../../types/island";
 
 interface Props {
   controls: ControlsSnapshot;
+  bluetooth: BluetoothSnapshot;
+  privacy: PrivacySnapshot;
   reducedMotion: boolean;
+  onCollapse?: () => void;
 }
 
 const BRIGHTNESS_PRESETS = [25, 50, 75, 100];
 
-export function ControlsPanel({ controls, reducedMotion }: Props) {
+export function ControlsPanel({
+  controls,
+  bluetooth,
+  privacy,
+  reducedMotion,
+  onCollapse,
+}: Props) {
   const [localVol, setLocalVol] = useState(controls.volume);
   const [localBright, setLocalBright] = useState(controls.brightness);
   const draggingVolRef = useRef(false);
@@ -64,8 +91,7 @@ export function ControlsPanel({ controls, reducedMotion }: Props) {
 
   const handleVolWheel = (e: WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const delta = e.deltaY < 0 ? 5 : -5;
-    applyVolume(localVol + delta);
+    applyVolume(localVol + (e.deltaY < 0 ? 5 : -5));
   };
 
   const handleBrightDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -87,12 +113,10 @@ export function ControlsPanel({ controls, reducedMotion }: Props) {
   const handleBrightWheel = (e: WheelEvent<HTMLDivElement>) => {
     if (!controls.brightnessAvailable) return;
     e.preventDefault();
-    const delta = e.deltaY < 0 ? 5 : -5;
-    applyBrightness(localBright + delta);
+    applyBrightness(localBright + (e.deltaY < 0 ? 5 : -5));
   };
 
   const volDisplayPct = controls.muted ? 0 : localVol;
-
   const VolumeIcon =
     controls.muted || localVol === 0
       ? VolumeX
@@ -120,7 +144,7 @@ export function ControlsPanel({ controls, reducedMotion }: Props) {
             onClick={() => toggleSystemMute().catch(() => {})}
             title={controls.muted ? "Unmute" : "Mute"}
           >
-            <VolumeIcon size={16} />
+            <VolumeIcon size={15} />
           </button>
 
           <div
@@ -151,9 +175,21 @@ export function ControlsPanel({ controls, reducedMotion }: Props) {
       <div className="control-block">
         <div className="control-label-row">
           <span className="control-caption">Screen Brightness</span>
-          <span className="control-percent tabular">
-            {controls.brightnessAvailable ? `${localBright}%` : "External / N/A"}
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {controls.brightnessAvailable &&
+              BRIGHTNESS_PRESETS.map((p) => (
+                <button
+                  key={p}
+                  className={`mini-preset-chip tabular ${Math.abs(localBright - p) <= 3 ? "active" : ""}`}
+                  onClick={() => applyBrightness(p)}
+                >
+                  {p}%
+                </button>
+              ))}
+            <span className="control-percent tabular">
+              {controls.brightnessAvailable ? `${localBright}%` : "N/A"}
+            </span>
+          </div>
         </div>
 
         <div className="control-row">
@@ -163,7 +199,7 @@ export function ControlsPanel({ controls, reducedMotion }: Props) {
               transition={barTransition}
               style={{ display: "flex", alignItems: "center", justifyContent: "center" }}
             >
-              <Sun size={16} />
+              <Sun size={15} />
             </motion.div>
           </div>
 
@@ -190,20 +226,62 @@ export function ControlsPanel({ controls, reducedMotion }: Props) {
             </motion.div>
           </div>
         </div>
+      </div>
 
-        {controls.brightnessAvailable && (
-          <div className="preset-chip-row">
-            {BRIGHTNESS_PRESETS.map((p) => (
-              <button
-                key={p}
-                className={`mini-preset-chip tabular ${Math.abs(localBright - p) <= 3 ? "active" : ""}`}
-                onClick={() => applyBrightness(p)}
-              >
-                {p}%
-              </button>
-            ))}
-          </div>
+      <div className="quick-tools-strip">
+        <button
+          className={`quick-tool-pill ${controls.micMuted ? "danger" : privacy.micActive ? "warn" : ""}`}
+          onClick={() => toggleMicMute().catch(() => {})}
+          title={
+            privacy.micActive
+              ? `Mic in use by ${privacy.micApps.join(", ")}`
+              : "Toggle default microphone mute"
+          }
+        >
+          {controls.micMuted ? <MicOff size={12} /> : <Mic size={12} />}
+          <span>{controls.micMuted ? "Mic Muted" : privacy.micActive ? "Mic Live" : "Mic On"}</span>
+        </button>
+
+        {privacy.camActive && (
+          <span className="quick-tool-pill live-cam" title={`Camera: ${privacy.camApps.join(", ")}`}>
+            <Camera size={12} />
+            <span>Cam Live</span>
+          </span>
         )}
+
+        <button
+          className="quick-tool-pill"
+          onClick={() => {
+            onCollapse?.();
+            startColorPicker().catch(() => {});
+          }}
+          title="Pick pixel HEX color anywhere on screen (Alt+Shift+C)"
+        >
+          <Pipette size={12} />
+          <span>Color</span>
+        </button>
+
+        <button
+          className="quick-tool-pill"
+          onClick={() => {
+            onCollapse?.();
+            triggerSnip().catch(() => {});
+          }}
+          title="Launch Windows Snipping Tool"
+        >
+          <Scissors size={12} />
+          <span>Snip</span>
+        </button>
+
+        {bluetooth.devices.slice(0, 1).map((dev) => (
+          <span className="quick-tool-pill bt" key={dev.id} title={`${dev.name} connected`}>
+            <Bluetooth size={11} />
+            <span className="truncate" style={{ maxWidth: 92 }}>
+              {dev.name}
+            </span>
+            {dev.battery !== null && <strong className="tabular">{dev.battery}%</strong>}
+          </span>
+        ))}
       </div>
     </div>
   );

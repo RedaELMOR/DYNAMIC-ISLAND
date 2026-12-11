@@ -118,6 +118,7 @@ pub fn start_focus_provider(state: Arc<AppState>) -> FocusController {
                         subtitle: "Take a short breather".to_string(),
                         accent: Some("#65E6AD".to_string()),
                         duration_ms: 6000,
+                        action_path: None,
                     });
                 }
                 focus.clone()

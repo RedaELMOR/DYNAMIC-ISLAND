@@ -10,13 +10,18 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
   Bell,
+  Bluetooth,
   Calendar,
   CloudSun,
   ClipboardCheck,
   Disc3,
+  Download,
+  FolderPlus,
   GripHorizontal,
+  Layers,
   Music,
   Pin,
+  Pipette,
   Settings,
   SlidersHorizontal,
   Sun,
@@ -29,28 +34,38 @@ import {
 } from "lucide-react";
 import {
   dismissNotification,
+  focusPause,
+  focusStart,
+  mediaNext,
+  mediaPlayPause,
+  openPath,
   openSettingsWindow,
   reportCapsuleRect,
   setAllowKeyboardInput,
   setDraggingState,
   setHorizontalOffset,
+  startColorPicker,
   subscribeIslandEvents,
 } from "../api/tauri";
 import { useIslandStore } from "../state/useIslandStore";
 import { useJuicePlayer } from "../state/useJuicePlayer";
 import type { ExpandedTab, MediaSourceMode } from "../types/island";
+import { extractPaletteFromImage, type CoverPalette } from "../utils/color";
 import {
   formatClock,
   formatCountdown,
+  formatDateLong,
   formatTemp,
   getSpringTransition,
 } from "../utils/format";
+import { findActiveLyricIndex, parseSyncedLyrics } from "../utils/lyrics";
 import { AudioVisualizer } from "./AudioVisualizer";
 import { WeatherGlyph } from "./WeatherGlyph";
 import { CalendarPanel } from "./panels/CalendarPanel";
 import { ControlsPanel } from "./panels/ControlsPanel";
 import { FocusPanel } from "./panels/FocusPanel";
 import { MediaPanel } from "./panels/MediaPanel";
+import { ShelfPanel } from "./panels/ShelfPanel";
 import { SystemPanel } from "./panels/SystemPanel";
 import { WeatherPanel } from "./panels/WeatherPanel";
 
@@ -59,9 +74,17 @@ export function Island() {
   const {
     settings,
     media,
+    spectrum,
     controls,
     system,
     weather,
+    bluetooth,
+    privacy,
+    downloads,
+    clipboardHistory,
+    shelfFiles,
+    notes,
+    setNotes,
     calendar,
     focus,
     hiddenByFullscreen,
@@ -85,6 +108,7 @@ export function Island() {
   const juice = useJuicePlayer();
   const [mediaSource, setMediaSource] = useState<MediaSourceMode>("system");
   const [browsingJuice, setBrowsingJuice] = useState(false);
+  const [coverPalette, setCoverPalette] = useState<CoverPalette | null>(null);
 
   const juiceActivePlaying =
     settings.modules.juiceWrld && juice.currentTrack !== null && juice.isPlaying;
@@ -96,10 +120,23 @@ export function Island() {
     return baseMode;
   }, [baseMode, juiceActivePlaying]);
 
+  const syncedLines = useMemo(
+    () => parseSyncedLyrics(juice.currentTrack?.lyrics),
+    [juice.currentTrack?.lyrics]
+  );
+  const activeLyricIdx = useMemo(
+    () => findActiveLyricIndex(syncedLines, juice.currentTime),
+    [syncedLines, juice.currentTime]
+  );
+
   const compactMusic = useMemo(() => {
     if (juiceActivePlaying && juice.currentTrack) {
+      const lyricText =
+        settings.modules.lyrics && syncedLines.length > 0 && activeLyricIdx >= 0
+          ? syncedLines[activeLyricIdx].text
+          : null;
       return {
-        title: juice.currentTrack.title,
+        title: lyricText || juice.currentTrack.title,
         artwork: juice.currentTrack.artworkUrl,
         playing: juice.isPlaying,
         isJuice: true,
@@ -111,7 +148,15 @@ export function Island() {
       playing: media.isPlaying,
       isJuice: false,
     };
-  }, [juiceActivePlaying, juice.currentTrack, juice.isPlaying, media]);
+  }, [
+    juiceActivePlaying,
+    juice.currentTrack,
+    juice.isPlaying,
+    media,
+    settings.modules.lyrics,
+    syncedLines,
+    activeLyricIdx,
+  ]);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const collapseTimerRef = useRef<number | null>(null);
@@ -126,11 +171,29 @@ export function Island() {
   const reducedMotion =
     settings.performanceMode || settings.animationIntensity === "reduced";
 
-  // Sync theme & accent CSS variables on root
+  // Sample dual-color gradient palette from active album/video cover art
+  useEffect(() => {
+    if (!settings.modules.adaptiveGlow || !compactMusic.playing || !compactMusic.artwork) {
+      setCoverPalette(null);
+      return;
+    }
+    let cancelled = false;
+    extractPaletteFromImage(compactMusic.artwork).then((palette) => {
+      if (!cancelled) setCoverPalette(palette);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.modules.adaptiveGlow, compactMusic.playing, compactMusic.artwork]);
+
+  const effectiveAccent = coverPalette?.primary || settings.accentColor;
+  const effectiveSecondary = coverPalette?.secondary || "#61DFFF";
+
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
-    document.documentElement.style.setProperty("--accent", settings.accentColor);
-  }, [settings.theme, settings.accentColor]);
+    document.documentElement.style.setProperty("--accent", effectiveAccent);
+    document.documentElement.style.setProperty("--accent-2", effectiveSecondary);
+  }, [settings.theme, effectiveAccent, effectiveSecondary]);
 
   const availableTabs = useMemo(() => {
     const tabs: Array<{ id: ExpandedTab; label: string; icon: typeof Music }> = [];
@@ -138,9 +201,12 @@ export function Island() {
     if (settings.modules.controls) {
       tabs.push({ id: "controls", label: "Controls", icon: SlidersHorizontal });
     }
+    if (settings.modules.shelf) tabs.push({ id: "shelf", label: "Shelf", icon: Layers });
     if (settings.modules.weather) tabs.push({ id: "weather", label: "Weather", icon: CloudSun });
     if (settings.modules.system) tabs.push({ id: "system", label: "System", icon: Activity });
-    if (settings.modules.calendar) tabs.push({ id: "calendar", label: "Agenda", icon: Calendar });
+    if (settings.modules.calendar) {
+      tabs.push({ id: "calendar", label: "Agenda", icon: Calendar });
+    }
     if (settings.modules.focus) tabs.push({ id: "focus", label: "Focus", icon: Timer });
     return tabs;
   }, [settings.modules]);
@@ -151,30 +217,82 @@ export function Island() {
     }
   }, [availableTabs, activeTab, setActiveTab]);
 
-  // Compute exact dimensions for each island state
+  // Global hotkey bindings (Alt+Space, Alt+Shift+P/N/F/C)
+  const focusRunningRef = useRef(focus.running);
+  focusRunningRef.current = focus.running;
+  const juicePlayingRef = useRef(juiceActivePlaying);
+  juicePlayingRef.current = juiceActivePlaying;
+  const juiceRef = useRef(juice);
+  juiceRef.current = juice;
+
+  useEffect(() => {
+    let unsubs: Array<() => void> = [];
+    subscribeIslandEvents({
+      onHotkey: (action) => {
+        if (action === "toggle-island") {
+          setIsExpanded((prev) => !prev);
+        } else if (action === "play-pause") {
+          if (juicePlayingRef.current || juiceRef.current.currentTrack) {
+            juiceRef.current.togglePlay();
+          } else {
+            mediaPlayPause().catch(() => {});
+          }
+        } else if (action === "next-track") {
+          if (juicePlayingRef.current || juiceRef.current.currentTrack) {
+            juiceRef.current.next().catch(() => {});
+          } else {
+            mediaNext().catch(() => {});
+          }
+        } else if (action === "toggle-focus") {
+          if (focusRunningRef.current) {
+            focusPause().catch(() => {});
+          } else {
+            focusStart().catch(() => {});
+          }
+        } else if (action === "color-picker") {
+          setIsExpanded(false);
+          startColorPicker().catch(() => {});
+        }
+      },
+    }).then((fns) => {
+      unsubs = fns;
+    });
+    return () => unsubs.forEach((fn) => fn());
+  }, [setIsExpanded]);
+
   const targetDimensions = useMemo(() => {
     switch (mode) {
+      case "dropzone":
+        return { width: 344, height: 84, radius: 26 };
       case "expanded": {
         const isJuiceBrowse =
           activeTab === "media" && mediaSource === "juice" && browsingJuice;
-        const h = isJuiceBrowse ? 306 : activeTab === "controls" ? 236 : 246;
-        return { width: 516, height: h, radius: 28 };
+        const h = isJuiceBrowse
+          ? 308
+          : activeTab === "controls"
+            ? 248
+            : activeTab === "shelf"
+              ? 258
+              : 246;
+        return { width: 556, height: h, radius: 28 };
       }
       case "focus":
-        return { width: 516, height: 228, radius: 28 };
+        return { width: 556, height: 238, radius: 28 };
       case "notification":
         return { width: 382, height: 76, radius: 24 };
       case "hud":
         return { width: 332, height: 48, radius: 999 };
       case "activity":
-        return { width: 316, height: 56, radius: 22 };
+        return { width: 326, height: 58, radius: 22 };
       case "music": {
-        const w = Math.max(settings.idleWidth + 44, 260);
+        const w = Math.max(settings.idleWidth + 72, 288);
         return { width: w, height: Math.max(settings.idleHeight, 38), radius: 999 };
       }
       case "idle":
       default: {
-        const extra = focus.active ? 32 : 0;
+        const extra =
+          (focus.active ? 32 : 0) +
+          (privacy.micActive || privacy.camActive ? 18 : 0);
         return {
           width: settings.idleWidth + extra,
           height: settings.idleHeight,
@@ -190,6 +308,8 @@ export function Island() {
     settings.idleWidth,
     settings.idleHeight,
     focus.active,
+    privacy.micActive,
+    privacy.camActive,
   ]);
 
   const syncRect = useCallback((force = false) => {
@@ -207,7 +327,6 @@ export function Island() {
     }).catch(() => {});
   }, []);
 
-  // Keep Rust's Win32 hit-test rect synchronized with capsule geometry
   useEffect(() => {
     const el = shellRef.current;
     if (!el) return;
@@ -219,16 +338,16 @@ export function Island() {
 
   const scheduleCollapseIfUnpinned = useCallback(() => {
     setIsHovered(false);
-    if (isExpanded && !isPinned && !dragRef.current.active && !browsingJuice) {
+    const keepForInput = browsingJuice || activeTab === "shelf";
+    if (isExpanded && !isPinned && !dragRef.current.active && !keepForInput) {
       if (collapseTimerRef.current) window.clearTimeout(collapseTimerRef.current);
       collapseTimerRef.current = window.setTimeout(() => {
         setAllowKeyboardInput(false).catch(() => {});
         setIsExpanded(false);
       }, 360);
     }
-  }, [isExpanded, isPinned, browsingJuice, setIsHovered, setIsExpanded]);
+  }, [isExpanded, isPinned, browsingJuice, activeTab, setIsHovered, setIsExpanded]);
 
-  // Collapse reliably when Win32 hit-testing detects the cursor left the capsule
   useEffect(() => {
     let unsubs: Array<() => void> = [];
     subscribeIslandEvents({
@@ -239,7 +358,6 @@ export function Island() {
     return () => unsubs.forEach((fn) => fn());
   }, [scheduleCollapseIfUnpinned]);
 
-  // Safety net: clear drag state even if pointer is released outside the window
   useEffect(() => {
     const clearDrag = () => {
       if (!dragRef.current.active) return;
@@ -311,6 +429,18 @@ export function Island() {
     setIsExpanded(true);
   };
 
+  const privacyDots =
+    settings.modules.privacyDots && (privacy.micActive || privacy.camActive) ? (
+      <span className="privacy-dots" title="Active privacy sensors">
+        {privacy.micActive && (
+          <span className="privacy-dot mic" title={`Mic: ${privacy.micApps.join(", ")}`} />
+        )}
+        {privacy.camActive && (
+          <span className="privacy-dot cam" title={`Camera: ${privacy.camApps.join(", ")}`} />
+        )}
+      </span>
+    ) : null;
+
   const spring = getSpringTransition(settings.animationIntensity, settings.performanceMode);
 
   if (hiddenByFullscreen) {
@@ -321,7 +451,7 @@ export function Island() {
     <div className="island-stage" style={{ paddingTop: settings.verticalOffset }}>
       <motion.div
         ref={shellRef}
-        className={`island-shell ${isExpanded ? "is-expanded" : ""} ${isHovered ? "is-hovered" : ""}`}
+        className={`island-shell ${isExpanded ? "is-expanded" : ""} ${isHovered ? "is-hovered" : ""} ${mode === "music" ? "is-music-live" : ""} ${mode === "idle" ? "is-chill-idle" : ""} ${mode === "dropzone" ? "is-dropzone" : ""}`}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         initial={false}
@@ -336,11 +466,32 @@ export function Island() {
         onAnimationComplete={() => syncRect(true)}
       >
         <div className="island-top-sheen" />
-        {(isExpanded || mode === "notification" || mode === "activity") && (
-          <div className="island-accent-bloom" />
-        )}
+        {(mode === "music" || (isExpanded && compactMusic.playing)) &&
+          settings.modules.adaptiveGlow && <div className="island-cover-gradient" />}
+        {(isExpanded ||
+          mode === "notification" ||
+          mode === "activity" ||
+          mode === "hud" ||
+          mode === "dropzone") && <div className="island-accent-bloom" />}
 
         <AnimatePresence mode="wait" initial={false}>
+          {mode === "dropzone" && (
+            <motion.div
+              key="dropzone"
+              className="dropzone-wrap"
+              initial={reducedMotion ? false : { opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={reducedMotion ? undefined : { opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.14 }}
+            >
+              <FolderPlus size={22} color="var(--accent)" />
+              <div>
+                <div className="banner-title">Drop to Pin on Shelf</div>
+                <div className="banner-body">Release files to keep them floating handy</div>
+              </div>
+            </motion.div>
+          )}
+
           {mode === "idle" && (
             <motion.div
               key="idle"
@@ -352,7 +503,7 @@ export function Island() {
               transition={{ duration: 0.14 }}
             >
               <div className="compact-left">
-                <span className="status-dot" />
+                <span className="status-dot chill" />
                 <span className="compact-clock tabular">
                   {formatClock(now, settings.use24hClock)}
                 </span>
@@ -360,7 +511,7 @@ export function Island() {
 
               <div className="compact-right">
                 {focus.active && settings.modules.focus ? (
-                  <span className="compact-chip tabular" style={{ color: settings.accentColor }}>
+                  <span className="compact-chip tabular" style={{ color: effectiveAccent }}>
                     <Timer size={12} />
                     <strong>{formatCountdown(focus.remainingSecs)}</strong>
                   </span>
@@ -369,13 +520,10 @@ export function Island() {
                     <WeatherGlyph icon={weather.conditionIcon} size={13} />
                     <strong>{formatTemp(weather.temperature, weather.unit)}</strong>
                   </span>
-                ) : calendar.countdownLabel && settings.modules.calendar ? (
-                  <span className="compact-chip">{calendar.countdownLabel}</span>
                 ) : (
-                  <span className="compact-chip tabular">
-                    CPU <strong>{Math.round(system.cpuPercent)}%</strong>
-                  </span>
+                  <span className="compact-chip chill-date">{formatDateLong(now)}</span>
                 )}
+                {privacyDots}
               </div>
             </motion.div>
           )}
@@ -402,7 +550,13 @@ export function Island() {
               </div>
 
               <div className="compact-right">
-                <AudioVisualizer playing={compactMusic.playing} reduced={reducedMotion} />
+                <AudioVisualizer
+                  playing={compactMusic.playing}
+                  reduced={reducedMotion}
+                  spectrum={settings.modules.audioVisualizer ? spectrum : undefined}
+                  bars={6}
+                />
+                {privacyDots}
               </div>
             </motion.div>
           )}
@@ -513,27 +667,50 @@ export function Island() {
               exit={reducedMotion ? undefined : { opacity: 0, scale: 0.96 }}
               transition={{ duration: 0.15 }}
             >
+              {activeActivity.kind === "color" && activeActivity.accent ? (
+                <div
+                  className="color-swatch-box"
+                  style={{ background: activeActivity.accent }}
+                />
+              ) : (
+                <div
+                  className="banner-icon"
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 9,
+                    color: activeActivity.accent || effectiveAccent,
+                  }}
+                >
+                  {activeActivity.kind === "clipboard" ? (
+                    <ClipboardCheck size={15} />
+                  ) : activeActivity.kind === "bluetooth" ? (
+                    <Bluetooth size={15} />
+                  ) : activeActivity.kind === "download" ? (
+                    <Download size={15} />
+                  ) : activeActivity.kind === "color-picker" ? (
+                    <Pipette size={15} />
+                  ) : (
+                    <Zap size={15} />
+                  )}
+                </div>
+              )}
+
               <div
-                className="banner-icon"
-                style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 9,
-                  color: activeActivity.accent || settings.accentColor,
+                className="banner-copy"
+                style={{ cursor: activeActivity.actionPath ? "pointer" : "default" }}
+                onClick={() => {
+                  if (activeActivity.actionPath) {
+                    openPath(activeActivity.actionPath).catch(() => {});
+                    clearActiveActivity();
+                  }
                 }}
               >
-                {activeActivity.kind === "clipboard" ? (
-                  <ClipboardCheck size={15} />
-                ) : (
-                  <Zap size={15} />
-                )}
-              </div>
-              <div className="banner-copy">
                 <div className="banner-title truncate" style={{ fontSize: 12.5 }}>
                   {activeActivity.title}
                 </div>
                 <div className="banner-body truncate" style={{ fontSize: 11 }}>
-                  {activeActivity.subtitle}
+                  {activeActivity.actionPath ? `Open: ${activeActivity.subtitle}` : activeActivity.subtitle}
                 </div>
               </div>
               <button
@@ -618,21 +795,42 @@ export function Island() {
                 {activeTab === "media" && (
                   <MediaPanel
                     media={media}
+                    spectrum={settings.modules.audioVisualizer ? spectrum : []}
                     juice={juice}
                     sourceMode={mediaSource}
                     setSourceMode={setMediaSource}
                     juiceEnabled={settings.modules.juiceWrld}
+                    lyricsEnabled={settings.modules.lyrics}
                     browsingJuice={browsingJuice}
                     setBrowsingJuice={setBrowsingJuice}
                     reducedMotion={reducedMotion}
                   />
                 )}
                 {activeTab === "controls" && (
-                  <ControlsPanel controls={controls} reducedMotion={reducedMotion} />
+                  <ControlsPanel
+                    controls={controls}
+                    bluetooth={bluetooth}
+                    privacy={privacy}
+                    reducedMotion={reducedMotion}
+                    onCollapse={() => setIsExpanded(false)}
+                  />
+                )}
+                {activeTab === "shelf" && (
+                  <ShelfPanel
+                    shelfFiles={shelfFiles}
+                    clipboardHistory={clipboardHistory}
+                    downloads={downloads}
+                    notes={notes}
+                    setNotes={setNotes}
+                  />
                 )}
                 {activeTab === "weather" && <WeatherPanel weather={weather} />}
                 {activeTab === "system" && (
-                  <SystemPanel system={system} visible={settings.systemMetrics} />
+                  <SystemPanel
+                    system={system}
+                    visible={settings.systemMetrics}
+                    gpuEnabled={settings.modules.gpuTelemetry}
+                  />
                 )}
                 {activeTab === "calendar" && (
                   <CalendarPanel
@@ -642,7 +840,7 @@ export function Island() {
                   />
                 )}
                 {activeTab === "focus" && (
-                  <FocusPanel focus={focus} accentColor={settings.accentColor} />
+                  <FocusPanel focus={focus} accentColor={effectiveAccent} />
                 )}
               </div>
             </motion.div>

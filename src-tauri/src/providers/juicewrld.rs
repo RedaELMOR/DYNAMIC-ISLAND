@@ -18,6 +18,8 @@ pub struct JuiceTrack {
     pub path: String,
     pub stream_url: String,
     pub artwork_url: Option<String>,
+    pub lyrics: Option<String>,
+    pub has_synced_lyrics: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,6 +46,8 @@ struct ApiSong {
     era: Option<ApiEra>,
     length: Option<String>,
     image_url: Option<String>,
+    lyrics: Option<String>,
+    has_synced_lyrics: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -162,6 +166,8 @@ fn map_api_song(song: ApiSong, fallback_title: Option<String>, fallback_path: Op
         length: song.length.unwrap_or_default(),
         stream_url: build_stream_url(&path),
         artwork_url: resolve_artwork_url(song.image_url.as_deref()),
+        lyrics: song.lyrics.filter(|s| !s.trim().is_empty()),
+        has_synced_lyrics: song.has_synced_lyrics.unwrap_or(false),
         path,
     })
 }
@@ -207,6 +213,8 @@ pub async fn fetch_random_track() -> Result<JuiceTrack, String> {
             length: String::new(),
             stream_url: build_stream_url(&path),
             artwork_url: None,
+            lyrics: None,
+            has_synced_lyrics: false,
             path,
         })
     } else {
