@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-app/
+src-tauri/target/
+src-tauri/gen/
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*
